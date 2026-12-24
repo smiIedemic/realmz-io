@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: realmz-colyseus
+    runtime: node
+    plan: free
+    branch: deployment/render-free
+    rootDir: colyseus-server
+    buildCommand: "npm ci && npm run build"
+    startCommand: npm run start:prod
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 26.15.1
+      - key: NODE_ENV
+        value: production
+      - key: ROOM_MAX_CLIENTS
+        value: "4"
