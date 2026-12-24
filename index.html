@@ -713,7 +713,7 @@
         window.REALMZ_BUILD_VERSION = "v3.2";
         const realmzLocalHosts = ["localhost", "127.0.0.1", "[::1]"];
         const realmzIsLocal = realmzLocalHosts.includes(window.location.hostname);
-        const realmzConfiguredColyseusEndpoint = "";
+        const realmzConfiguredColyseusEndpoint = "wss://realmz-colyseus.onrender.com";
         window.REALMZ_COLYSEUS_ENDPOINT = realmzConfiguredColyseusEndpoint || (realmzIsLocal ? "ws://127.0.0.1:2567" : null);
         window.REALMZ_COLYSEUS_SDK = Promise.resolve();
         if (window.REALMZ_COLYSEUS_ENDPOINT) {
