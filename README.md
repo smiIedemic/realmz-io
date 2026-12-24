@@ -1,18 +1,11 @@
 ![Realmz.io — Floating Islands Adventure](documentation/readme/banner.png)
-## WebSocket Hosting Configuration (Important for Forks)
 
-If you fork this repository and host the build under your own GitHub Pages URL or another domain, make sure to update the WebSocket host-selection logic in `client_deobfuscated.js`.
+## Multiplayer development
 
-The function `q()` determines which host the game connects to. It contains special cases for supported hosting domains, including `iogame4.pages.dev` and `smiledemic.github.io`. If your fork uses a different hostname, the function may fall back to the page's own host and attempt to open a WebSocket connection to the static website instead of the actual game server. This can leave the game stuck on **"Reconnecting…"**.
+The legacy WebSocket server/client have been replaced with a Colyseus-backed local development transport. On localhost, the game shell connects to `ws://127.0.0.1:2567`, joins `my_room`, and sends movement input to its authoritative room. Static assets and existing HTTP API requests are unchanged.
 
-### For forks and coding agents
+Run `npm install` and `npm start` from [`colyseus-server/`](./colyseus-server/), then open the game shell at `http://127.0.0.1:5500/`. The Colyseus SDK is loaded from that package's local `node_modules`; the browser Playground is at `http://localhost:2567`.
 
-- Add your fork's hosting hostname to the appropriate host-selection condition in `client_deobfuscated.js`.
-- Ensure the returned WebSocket URL points to the intended, compatible game server—not the GitHub Pages hostname.
-- Preserve the existing pathname and query-string behavior unless your server requires otherwise.
-- Select `wss://` when connecting securely from an HTTPS-hosted page. The target server must support secure WebSocket connections.
-- Test the connection in browser DevTools before assuming the issue is fixed.
+The browser bridge sends map collision data as soon as the map is ready, forwards attacks and upgrade choices, and builds the in-game leaderboard from active room players. The room equips the selected weapon, spawns PvE slimes, awards XP for kills, and offers stat upgrades and weapon evolutions at the existing level milestones.
 
-**Using an AI coding agent?** Ask it to read this section before modifying the WebSocket configuration. If the original hosting configuration works, remember that your fork still needs its own hostname added to the server-selection logic. Do not blindly replace every `ws://` occurrence with `wss://`; verify both the hostname and the connection handshake.
-
-This configuration only selects a destination. It does not provide or guarantee access to a compatible game server.
+For an always-on server, connect this GitHub repository to Colyseus Cloud with the root directory set to `colyseus-server`. After deployment, set `realmzConfiguredColyseusEndpoint` in `index.html` to the Cloud `wss://` address. The server needs Node.js 22 or newer and should start as a single process for now. Cloud's guide expects an `ecosystem.config.js` file; this project uses `ecosystem.config.cjs` because its package is ESM, so confirm Cloud accepts that filename before deploying. See [`colyseus-server/README.md`](./colyseus-server/README.md#host-the-server-continuously) for details. Player progress is currently room-memory-only and is not saved across server restarts.

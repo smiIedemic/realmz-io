@@ -710,11 +710,23 @@
         const CLIENT_TYPE = "v1";
     </script>
     <script>
-        // Local static builds use the game's production WebSocket server.
-        // This is a client connection target, not a backend hosted by Live Server.
-        window.REALMZ_LOCAL_SERVER = "wss://na.realmz.io";
         window.REALMZ_BUILD_VERSION = "v3.2";
-        window.AUTO_SERVER_SELECTION = false;
+        const realmzLocalHosts = ["localhost", "127.0.0.1", "[::1]"];
+        const realmzIsLocal = realmzLocalHosts.includes(window.location.hostname);
+        const realmzConfiguredColyseusEndpoint = "";
+        window.REALMZ_COLYSEUS_ENDPOINT = realmzConfiguredColyseusEndpoint || (realmzIsLocal ? "ws://127.0.0.1:2567" : null);
+        window.REALMZ_COLYSEUS_SDK = Promise.resolve();
+        if (window.REALMZ_COLYSEUS_ENDPOINT) {
+            window.REALMZ_COLYSEUS_SDK = new Promise((resolve, reject) => {
+                const sdk = document.createElement("script");
+                sdk.src = realmzIsLocal
+                    ? "./colyseus-server/node_modules/@colyseus/sdk/dist/colyseus.js"
+                    : "https://cdn.jsdelivr.net/npm/@colyseus/sdk@0.18.10/dist/colyseus.js";
+                sdk.onload = resolve;
+                sdk.onerror = () => reject(new Error("Could not load the Colyseus browser SDK."));
+                document.head.appendChild(sdk);
+            });
+        }
     </script>
     <script src="pm_shared.js" type="text/javascript"></script>
     <script src="client_deobfuscated.js" type="text/javascript"></script>

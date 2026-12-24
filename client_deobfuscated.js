@@ -1,8 +1,7 @@
 (( () => {
     // ---------------------------------------------------------------
     // Asset loading layer (images, sounds, shared JSON, map files).
-    // GAME_ASSET_BASE is ONLY for static assets. It is deliberately separate
-    // from getAPIurl()/WebSocket selection, which are untouched.
+    // Static assets remain independent of the offline game transport.
     // To switch to a local asset folder later, set it to '' (same origin as the
     // page) or e.g. 'http://127.0.0.1:5500'. To add a new asset, just reference
     // its './images/...', './sounds/...', '/shared/...' or '/map/...' path;
@@ -1793,237 +1792,381 @@
             Ky = Kx;
         return [j.x - Ky / 2, j.x + Ky / 2, j.y - Ky / 2, j.y + Ky / 2];
     }
-async function q() {
-    const pageUrl = new URL(window.location.href);
-    const hostname = pageUrl.hostname.toLowerCase().replace(/\.$/, "");
-    const path = pageUrl.pathname + pageUrl.search;
-
-    if (hostname === "arena.realmz.io") {
-        return "arena.realmz.io" + path;
-    }
-
-    if (hostname.endsWith(".realmz.io")) {
-        if (window.AUTO_SERVER_SELECTION === true) {
-            try {
-                const ping = async (url) => {
-                    const start = performance.now();
-                    await fetch(url, { mode: "no-cors", cache: "no-store" });
-                    return performance.now() - start;
-                };
-
-                const [na, eu] = await Promise.all([
-                    ping("https://na.realmz.io/ping"),
-                    ping("https://eu.realmz.io/ping")
-                ]);
-
-                return (eu < na ? "eu.realmz.io" : "na.realmz.io") + path;
-            } catch (error) {
-                console.warn("[Realmz] Server selection failed; using NA.", error);
-            }
-        }
-
-        return "na.realmz.io" + path;
-    }
-
-    if (hostname.endsWith(".realmz.top")) {
-        return "na.realmz.top" + path;
-    }
-
-    if (
-        hostname === "iogame4.pages.dev" ||
-        hostname === "smiledemic.github.io"
-    ) {
-        return "na.realmz.io";
-    }
-
-    if (
-        hostname === "localhost" ||
-        hostname === "127.0.0.1" ||
-        hostname === "[::1]"
-    ) {
-        const localServer = window.REALMZ_LOCAL_SERVER;
-
-        if (!localServer) {
-            console.error(
-                "[Realmz] Local hosting detected. Set window.REALMZ_LOCAL_SERVER to your backend hostname."
-            );
-            return null;
-        }
-
-        return String(localServer)
-            .replace(/^https?:\/\//i, "")
-            .replace(/^wss?:\/\//i, "")
-            .replace(/\/+$/, "") + path;
-    }
-
-    // Any other hostname is an external static host (GitHub Pages, Netlify,
-    // Cloudflare Pages, a custom domain, ...). It does not run the game server,
-    // so never fall back to the page's own host: that opens a WebSocket against
-    // a static site and leaves the game stuck on "Reconnecting...".
-    // Override with window.REALMZ_LOCAL_SERVER in index.html if needed.
-    const externalServer = window.REALMZ_LOCAL_SERVER || "na.realmz.io";
-    return String(externalServer)
-        .replace(/^https?:\/\//i, "")
-        .replace(/^wss?:\/\//i, "")
-        .replace(/\/+$/, "");
-}
-    // ---------------------------------------------------------------
-    // CONNECTION FAILURE GUARD: when the real server can't be reached, ask the
-    // player (modal) whether to retry or switch to the offline mod.
-    // ---------------------------------------------------------------
-    let realmzPromptOpen = false;
-    function realmzConnectionPrompt(info, onRetry, onOffline) {
-        if (realmzPromptOpen) return;
-        realmzPromptOpen = true;
-        const wrap = document.createElement('div');
-        wrap.id = 'realmz-conn-modal';
-        wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);font-family:sans-serif;';
-        const box = document.createElement('div');
-        box.style.cssText = 'background:#1f2430;color:#fff;max-width:420px;width:90%;padding:22px;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.6);';
-        const h = document.createElement('h2');
-        h.textContent = 'Can’t reach the game server';
-        h.style.cssText = 'margin:0 0 10px;font-size:20px;';
-        const msg = document.createElement('p');
-        msg.style.cssText = 'margin:0 0 8px;line-height:1.4;font-size:14px;';
-        msg.textContent = 'The connection to ' + info.url + ' failed' +
-            (info.reason ? ' (' + info.reason + ')' : '') + '. The server may be down or may not allow this website.';
-        const q2 = document.createElement('p');
-        q2.style.cssText = 'margin:0 0 16px;line-height:1.4;font-size:14px;';
-        q2.textContent = 'Would you like to play in offline mode instead? Offline mode uses a local stand-in for the server, so it is limited and nothing is saved online.';
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;';
-        const mk = (label, bg, fn) => {
-            const b = document.createElement('button');
-            b.textContent = label;
-            b.style.cssText = 'padding:8px 14px;border:0;border-radius:8px;cursor:pointer;font-size:14px;color:#fff;background:' + bg + ';';
-            b.onclick = () => { wrap.remove(); realmzPromptOpen = false; fn && fn(); };
-            return b;
-        };
-        row.append(
-            mk('Dismiss', '#4a5163'),
-            mk('Retry', '#2d6cdf', onRetry),
-            mk('Use offline mode', '#2e9e5b', onOffline)
-        );
-        box.append(h, msg, q2, row);
-        wrap.append(box);
-        document.body.appendChild(wrap);
-    }
-    // ---------------------------------------------------------------
-    // OFFLINE MOD
-    // Enable with  ?offline=1  in the URL, window.REALMZ_OFFLINE = true
-    // (index.html), or localStorage.setItem('realmz-offline','1').
-    // Replaces the network WebSocket with a local stub so the client gets past
-    // "Connecting / Reconnecting..." without any game server. It answers the
-    // handshake (open, ping, joinGame -> init) and logs EVERY message the client
-    // sends as "[Realmz OFFLINE] <-" so you can see what the real server would
-    // be asked. Map/asset files are still loaded from GAME_ASSET_BASE.
-    // Console helpers:  realmzOffline.emit(name, ...args)  push a server event
-    //                   realmzOffline.log                    array of sent msgs
-    // Tweak the fake init with window.REALMZ_OFFLINE_INIT = {map, w, h, mode,
-    // server, settings:{...}} before client_deobfuscated.js loads.
-    // ---------------------------------------------------------------
-    function realmzOfflineEnabled() {
-        try {
-            if (window.REALMZ_OFFLINE === true) return true;
-            if (/[?&]offline(=1|=true|&|$)/i.test(location.search)) return true;
-            return localStorage.getItem('realmz-offline') === '1';
-        } catch (e) {
-            return false;
-        }
-    }
-    const realmzOffline = window.realmzOffline = { log: [], sockets: [], emit(name, ...args) {
-        const s = this.sockets[this.sockets.length - 1];
-        if (!s) return console.warn('[Realmz OFFLINE] no active socket');
-        s._push(JSON.stringify([name, args]));
-    } };
-    class OfflineWS extends EventTarget {
+    const realmzColyseus = window.realmzColyseus = { room: null, transport: null };
+    class ColyseusTransport extends EventTarget {
         constructor(url, protocols) {
             super();
-            this.url = url;
+            this.url = url || window.REALMZ_COLYSEUS_ENDPOINT;
             this.protocol = Array.isArray(protocols) ? (protocols[0] || '') : (protocols || '');
             this.readyState = 0;
             this.bufferedAmount = 0;
             this.binaryType = 'arraybuffer';
-            realmzOffline.sockets.push(this);
-            console.warn('[Realmz OFFLINE] using local stub socket instead of', url);
-            setTimeout(() => {
-                if (this.readyState !== 0) return;
+            this.room = null;
+            this.playerIds = new Map();
+            this.playerSnapshots = new Map();
+            this.nextPlayerId = 2;
+            this.inputMask = 0;
+            this.initialized = false;
+            this.pendingInit = false;
+            this.joinedGame = false;
+            this.pendingGameOptions = null;
+            this.collisionMapSent = false;
+            this._connect();
+        }
+        async _connect() {
+            try {
+                await window.REALMZ_COLYSEUS_SDK;
+                if (!this.url) throw new Error('Colyseus is available only on localhost in this build.');
+                if (!window.Colyseus?.Client) throw new Error('Colyseus browser SDK did not load.');
+                const client = new window.Colyseus.Client(this.url);
+                this.room = await client.joinOrCreate('my_room');
+                realmzColyseus.room = this.room;
+                realmzColyseus.transport = this;
+                this.room.onStateChange(state => this._syncPlayers(state));
+                this.room.onMessage('ping', timestamp => {
+                    this._push(JSON.stringify(['ping', [timestamp]]));
+                });
+                this.room.onMessage('weapon', options => {
+                    this._push(JSON.stringify(['weapon', options]));
+                });
+                this.room.onMessage('upgrade', options => {
+                    this._push(JSON.stringify(['upgrade', options]));
+                });
+                this.room.onMessage('m', message => {
+                    this._push(JSON.stringify(['m', [message]]));
+                });
+                this.room.onMessage('error', message => {
+                    this._push(JSON.stringify(['JOIN_FAILED', [message]]));
+                });
+                this.room.onLeave(code => this._finishClose(code, 'Colyseus room closed'));
                 this.readyState = 1;
+                Nq.connectedserver = 'Local Colyseus';
+                this._push(JSON.stringify(['updateServers', [{
+                    'Local Colyseus': {
+                        url: this.url,
+                        info: { id: 'my_room', players: this.room.state?.players?.size || 0 }
+                    }
+                }]]));
                 this.dispatchEvent(new Event('open'));
-            }, 50);
+                console.info('[Realmz Colyseus] Connected to', this.url, 'room', this.room.roomId);
+            } catch (error) {
+                this._fail(error);
+            }
+        }
+        _fail(error) {
+            this.readyState = 3;
+            console.error('[Realmz Colyseus] Connection failed:', error);
+            const info = document.getElementById('infoText');
+            if (info) {
+                info.textContent = 'Local multiplayer connection failed: ' +
+                    (error?.message || String(error)) +
+                    '. Start the Colyseus server and reload.';
+            }
+            const event = new Event('error');
+            event.error = error;
+            event.message = error?.message || String(error);
+            this.dispatchEvent(event);
         }
         _push(data) {
             setTimeout(() => {
                 if (this.readyState === 1) this.dispatchEvent(new MessageEvent('message', { data }));
             }, 0);
         }
-        send(data) {
-            if (this.readyState !== 1) return;
-            if (typeof data !== 'string') {
-                realmzOffline.log.push(['<binary>', data]);
-                console.log('[Realmz OFFLINE] <- binary', data);
+        _playerId(sessionId) {
+            if (sessionId === this.room?.sessionId) return 1;
+            if (!this.playerIds.has(sessionId)) this.playerIds.set(sessionId, this.nextPlayerId++);
+            return this.playerIds.get(sessionId);
+        }
+        _legacyPlayer(player, id) {
+            return {
+                x: player.x,
+                y: player.y,
+                facing: player.facing,
+                icons: [],
+                sz: 58,
+                skin: '',
+                persistent: true,
+                msg: '',
+                lvl: player.level,
+                hide: false,
+                xp: player.xp,
+                name: player.name || 'Player ' + id,
+                i: 0,
+                hp: 100,
+                kills: player.kills,
+                weapon: this._legacyWeapon(player)
+            };
+        }
+        _legacyWeapon(player) {
+            return {
+                type: player.weapon,
+                x: 0,
+                y: 0,
+                angle: 0,
+                facing: player.facing,
+                e: 0
+            };
+        }
+        _syncPlayers(state) {
+            if (!state?.players) return;
+            const present = new Set();
+            state.players.forEach((player, sessionId) => {
+                present.add(sessionId);
+                const id = this._playerId(sessionId);
+                const snapshot = {
+                    x: player.x,
+                    y: player.y,
+                    name: player.name,
+                    facing: player.facing,
+                    weapon: player.weapon,
+                    level: player.level,
+                    xp: player.xp,
+                    kills: player.kills
+                };
+                const previous = this.playerSnapshots.get(sessionId);
+                if (!previous) {
+                    this.playerSnapshots.set(sessionId, snapshot);
+                    if (this.initialized) {
+                        this._push(JSON.stringify(['updatePlayer', [
+                            'add', id, this._legacyPlayer(player, id), false
+                        ]]));
+                    }
+                } else {
+                    const changes = {};
+                    for (const key of ['x', 'y', 'name', 'facing', 'xp', 'kills']) {
+                        if (snapshot[key] !== previous[key]) changes[key] = snapshot[key];
+                    }
+                    if (snapshot.level !== previous.level) changes.lvl = snapshot.level;
+                    if (snapshot.weapon !== previous.weapon || snapshot.facing !== previous.facing) {
+                        changes.weapon = this._legacyWeapon(player);
+                    }
+                    if (Object.keys(changes).length) {
+                        this.playerSnapshots.set(sessionId, snapshot);
+                        if (this.initialized) {
+                            this._push(JSON.stringify(['updatePlayer', ['update', id, changes]]));
+                        }
+                    }
+                }
+                if (sessionId === this.room.sessionId) {
+                    const current = Nq.updatePlayerData.player;
+                    Object.assign(current, {
+                        x: player.x,
+                        y: player.y,
+                        facing: player.facing,
+                        lastX: player.x,
+                        lastY: player.y,
+                        lastServerX: player.x,
+                        lastServerY: player.y,
+                        id
+                    });
+                    Nq.updatePlayerData.xp = player.xp;
+                    Nq.updatePlayerData.lvl = player.level;
+                    Nq.xp = player.xp;
+                    Nq.updatePlayerData.time = Date.now();
+                }
+            });
+            for (const [sessionId, id] of this.playerIds) {
+                if (present.has(sessionId)) continue;
+                this.playerIds.delete(sessionId);
+                this.playerSnapshots.delete(sessionId);
+                if (this.initialized) {
+                    this._push(JSON.stringify(['updatePlayer', ['delete', id]]));
+                }
+            }
+            if (this.pendingInit) this._sendInit();
+            if (this.initialized) this._sendLeaderboard(state);
+            if (this.pendingGameOptions) {
+                const options = this.pendingGameOptions;
+                this.pendingGameOptions = null;
+                this._beginGame(options);
+            }
+        }
+        _sendInit() {
+            if (!this.room || this.initialized) return;
+            if (!this.room.state?.players) {
+                this.pendingInit = true;
                 return;
             }
-            let msg;
-            try { msg = JSON.parse(data); } catch (e) { return; }
-            const name = msg[0], args = msg[1] || [];
-            realmzOffline.log.push([name, args]);
-            console.log('[Realmz OFFLINE] <-', JSON.stringify(name), args);
-            // joinGame is emitted with a zero-width space in its name.
-            const clean = String(name).replace(/[​-‍﻿]/g, '');
+            this.pendingInit = false;
+            this.initialized = true;
+            const players = {};
+            this.room.state.players.forEach((player, sessionId) => {
+                const id = this._playerId(sessionId);
+                const legacyPlayer = this._legacyPlayer(player, id);
+                if (sessionId === this.room.sessionId && Nq.name) legacyPlayer.name = Nq.name;
+                players[id] = legacyPlayer;
+                this.playerSnapshots.set(sessionId, {
+                    x: player.x,
+                    y: player.y,
+                    name: player.name,
+                    facing: player.facing,
+                    weapon: player.weapon,
+                    level: player.level,
+                    xp: player.xp,
+                    kills: player.kills
+                });
+            });
+            const playerId = this._playerId(this.room.sessionId);
+            const localPlayer = players[playerId];
+            if (localPlayer) {
+                Object.assign(Nq.updatePlayerData.player, {
+                    x: localPlayer.x,
+                    y: localPlayer.y,
+                    facing: localPlayer.facing,
+                    lastX: localPlayer.x,
+                    lastY: localPlayer.y,
+                    lastServerX: localPlayer.x,
+                    lastServerY: localPlayer.y,
+                    id: playerId
+                });
+                Nq.updatePlayerData.xp = localPlayer.xp;
+                Nq.updatePlayerData.lvl = localPlayer.lvl;
+                Nq.xp = localPlayer.xp;
+                Nq.updatePlayerData.time = Date.now();
+            }
+            const meta = {
+                uuid: this.room.sessionId,
+                reconnectToken: this.room.reconnectionToken || '',
+                w: 100,
+                h: 90,
+                mapwidth: 85,
+                mapheight: 105,
+                name: window.REALMZ_COLYSEUS_MAP || 'lech',
+                caveStart: 7000
+            };
+            this._push(JSON.stringify(['init', [
+                meta, '', 'Local Colyseus', null, players, 'FFA', [], {}
+            ]]));
+            for (const [id, player] of Object.entries(players)) {
+                this._push(JSON.stringify(['updatePlayer', [
+                    'update', id, { x: player.x, y: player.y, hide: false }
+                ]]));
+            }
+            this._sendLeaderboard(this.room.state);
+        }
+        _sendLeaderboard(state) {
+            const entries = [];
+            state.players.forEach((player, sessionId) => {
+                entries.push({
+                    id: this._playerId(sessionId),
+                    xp: player.xp,
+                    lvl: player.level,
+                    kills: player.kills
+                });
+            });
+            entries.sort((a, b) =>
+                b.lvl - a.lvl || b.xp - a.xp || b.kills - a.kills || a.id - b.id
+            );
+            this._push(JSON.stringify(['lb', [{ k: entries }]]));
+        }
+        mapReady() {
+            if (!this.room || !this.joinedGame || this.collisionMapSent ||
+                !Nq.ready.map || !Array.isArray(Nq.map)) return;
+            const cellCount = Nq.mapwidth * Nq.mapheight;
+            if (Nq.map.length < cellCount) {
+                console.error('[Realmz Colyseus] Map tile data is incomplete.');
+                return;
+            }
+            const solidBits = new Uint8Array(Math.ceil(cellCount / 8));
+            let topOffset = null;
+            for (let index = 0; index < cellCount; index++) {
+                const tile = Nq.map[index];
+                if (!(tile instanceof IO)) continue;
+                if (topOffset !== null && topOffset !== tile.h) {
+                    console.error('[Realmz Colyseus] Map uses inconsistent solid tile heights.');
+                    return;
+                }
+                topOffset = tile.h;
+                solidBits[index >> 3] |= 1 << (index & 7);
+            }
+            this.room.send('mapCollision', {
+                width: Nq.mapwidth,
+                height: Nq.mapheight,
+                topOffset: topOffset ?? 10,
+                solidBits
+            });
+            this.collisionMapSent = true;
+        }
+        _beginGame(options = {}) {
+            if (!this.room || this.joinedGame) return;
+            if (!this.initialized) {
+                this.pendingGameOptions = options;
+                this._sendInit();
+                return;
+            }
+            this.joinedGame = true;
+            this.mapReady();
+            this.room.send('setName', { name: options.name || Nq.name || '' });
+            this.room.send('startGame');
+            const playerId = this._playerId(this.room.sessionId);
+            this._push(new Uint8Array([6, playerId]));
+        }
+        send(data) {
+            if (this.readyState !== 1 || !this.room) return;
+            if (typeof data !== 'string') {
+                const bytes = ArrayBuffer.isView(data)
+                    ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                    : new Uint8Array(data);
+                if (bytes[0] === 25) {
+                    this._beginGame({ name: Nq.name });
+                } else if (bytes[0] === 2) {
+                    const key = String.fromCharCode(bytes[1]);
+                    const bits = { w: 2, a: 4, s: 8, d: 16, ' ': 32 };
+                    const bit = bits[key];
+                    if (bit) {
+                        this.inputMask = bytes[2] ? this.inputMask | bit : this.inputMask & ~bit;
+                        this.room.send('moveInput', { mask: this.inputMask });
+                    }
+                } else if (bytes[0] === 4 && bytes.byteLength >= 3) {
+                    this.inputMask = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(1, true);
+                    this.room.send('moveInput', { mask: this.inputMask });
+                } else if (bytes[0] === 11 && bytes.byteLength >= 5) {
+                    const input = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                    this.room.send('attack', {
+                        x: input.getInt16(1, true),
+                        y: input.getInt16(3, true)
+                    });
+                }
+                return;
+            }
+            let message;
+            try { message = JSON.parse(data); } catch (error) {
+                console.warn('[Realmz Colyseus] Ignoring invalid client message:', error);
+                return;
+            }
+            const name = String(message[0]).replace(/[\u200B-\u200D\uFEFF]/g, '');
+            const args = message[1] || [];
             if (name === 'ping') {
-                this._push(JSON.stringify(['ping', [args[0]]]));
-            } else if (clean === 'joinGame' || name === 'load') {
-                if (this._joined && clean === 'joinGame') return;
-                if (clean === 'joinGame') this._joined = true;
-                if (clean === 'joinGame') this._init(args[0] || {});
+                this.room.send('ping', args[0]);
+            } else if (name === 'load') {
+                this._sendInit();
+            } else if (name === 'joinGame') {
+                this._beginGame(args[0] || {});
+            } else if (name === 'upgradeWeapon') {
+                this.room.send('upgradeWeapon', args[0]);
+            } else if (name === 'upgraded') {
+                this.room.send('upgraded', args[0]);
+            } else if (name === 'u_close') {
+                this.close(1000, 'client closing');
             }
         }
-        _init(join) {
-            const c = window.REALMZ_OFFLINE_INIT || {};
-            const meta = Object.assign({
-                uuid: 'offline-' + Math.random().toString(36).slice(2),
-                reconnectToken: 'offline',
-                w: c.w ?? 8000,
-                h: c.h ?? 8000,
-                name: c.map ?? window.REALMZ_OFFLINE_MAP ?? 'main',
-                caveStart: 7000
-            }, c.settings || {});
-            const init = ['init', [meta, '', c.server ?? 'Offline', null, {}, c.mode ?? 'FFA', [], {}]];
-            // init args: (meta, mapText, server, _, players, mode, mobs, items)
-            // mapText '' => Nn() fetches /map/<name>/map.erthmap itself.
-            init[1][1] = ''; init[1][3] = undefined;
-            console.log('[Realmz OFFLINE] -> init', init[1]);
-            this._push(JSON.stringify(init));
-        }
-        close(code, reason) {
+        _finishClose(code, reason) {
             if (this.readyState === 3) return;
             this.readyState = 3;
-            const ev = new Event('close');
-            ev.code = code ?? 1000; ev.reason = reason ?? ''; ev.wasClean = true;
-            this.dispatchEvent(ev);
+            const event = new Event('close');
+            event.code = code ?? 1000;
+            event.reason = reason ?? '';
+            event.wasClean = event.code === 1000;
+            this.dispatchEvent(event);
         }
-    }
-    function b(Kx, Ky) {
-        let KK = Ky?.[0];
-
-        if (KK == null || KK === '' || KK === 'none') {
-            return Kx;
-        }
-
-        try {
-            let KO = new URL(Kx);
-            KO.searchParams.set('server', KK);
-            return KO.toString();
-        } catch {
-            let Ku = Kx.indexOf('#');
-            let KW = Ku === -1 ? '' : Kx.substring(Ku);
-            let KB = Ku === -1 ? Kx : Kx.substring(0, Ku);
-
-            KB += (KB.includes('?') ? '&' : '?') +
-                'server=' + encodeURIComponent(KK);
-
-            return KB + KW;
+        close(code = 1000, reason = '') {
+            if (this.readyState === 3) return;
+            const room = this.room;
+            this.room = null;
+            if (realmzColyseus.room === room) realmzColyseus.room = null;
+            if (realmzColyseus.transport === this) realmzColyseus.transport = null;
+            this._finishClose(code, reason);
+            room?.leave();
         }
     }
     class F {
@@ -2036,8 +2179,7 @@ async function q() {
                 'error': () => {}
             };
             this._funcsBin = {};
-// Prevent send/emit from accessing an undefined socket
-// while _setupSocket waits for server selection.
+// Initialize the Colyseus adapter before event handlers are attached.
             this.ws = {
                 readyState: 3,
                 bufferedAmount: 0,
@@ -2048,85 +2190,11 @@ async function q() {
             this._setupSocket(Kx, Ky, KK ?? {});
             this.dataTransfer = 0;
         }
-async _setupSocket(Kx, Ky, KK) {
-    const realmzOrigArgs = [Kx, Ky, KK];
-    let KO = 'ws://';
-
-    if (location.protocol.match(/https/)) {
-        KO = 'wss://';
-    }
-
-    if (Kx == null) {
-        const KQ = await q();
-
-        if (KQ == null) {
-            this.ws = {
-                readyState: 3,
-                bufferedAmount: 0,
-                close: () => {},
-                send: () => {}
-            };
-            return;
-        }
-
-        Kx = /^wss?:\/\//.test(KQ) ? KQ : KO + KQ;
-    }
-
-    if (!Kx.match(/^wss?:\/\//)) {
-        Kx = KO + Kx;
-    }
-
+_setupSocket(Kx, Ky, KK) {
     if (Ky == null) {
         Ky = [];
     }
-
-    Kx = b(Kx, Ky);
-
-    console.log("[Realmz] WebSocket URL:", Kx);
-
-    // IMPORTANT: Keep Ky as the second argument.
-    // This supplies Sec-WebSocket-Protocol during the handshake.
-    this.ws = realmzOfflineEnabled() ? new OfflineWS(Kx, Ky) : new WebSocket(Kx, Ky);
-    {
-        const guardedWs = this.ws;
-        const isOffline = guardedWs instanceof OfflineWS;
-        let everOpened = false;
-        guardedWs.addEventListener('open', () => { everOpened = true; });
-        guardedWs.addEventListener('close', ev => {
-            if (isOffline || everOpened || this.ws !== guardedWs) return;
-            if (ev.code === 1000 || ev.code === 3333) return;
-            setTimeout(() => {
-                realmzConnectionPrompt(
-                    { url: guardedWs.url, reason: 'code ' + ev.code + (ev.reason ? ': ' + ev.reason : '') },
-                    () => this._setupSocket(...realmzOrigArgs),
-                    () => {
-                        window.REALMZ_OFFLINE = true;
-                        this._setupSocket(...realmzOrigArgs);
-                    }
-                );
-            }, 300);
-        });
-    }
-    this.ws.addEventListener('open', () => {
-    console.log('[Realmz WS] Connected:', this.ws.url);
-    console.log('[Realmz WS] Negotiated protocol:', this.ws.protocol);
-});
-
-this.ws.addEventListener('error', () => {
-    console.error('[Realmz WS] Connection error:', {
-        url: this.ws.url,
-        readyState: this.ws.readyState,
-        protocolsRequested: Ky
-    });
-});
-
-this.ws.addEventListener('close', event => {
-    console.error('[Realmz WS] Closed:', {
-        code: event.code,
-        reason: event.reason,
-        clean: event.wasClean
-    });
-});
+    this.ws = new ColyseusTransport(Kx || window.REALMZ_COLYSEUS_ENDPOINT, Ky);
     this.ws.binaryType = 'arraybuffer';
 
     this.ws.addEventListener('open', Ku => {
@@ -4140,6 +4208,7 @@ this.ws.addEventListener('close', event => {
         'queue': new Map(),
         'inFlight': null,
         'visibleKeys': new Set(),
+        'dirtyKeys': new Set(),
         'lastScheduleSignature': null,
         'warningShown': ![]
     };
@@ -4170,6 +4239,7 @@ this.ws.addEventListener('close', event => {
         }
         KI = {};
         Ic = Object.create(null);
+        Ib.dirtyKeys.clear();
         Ib.lastScheduleSignature = null;
     }
     function Iz(Kx) {
@@ -4196,6 +4266,7 @@ this.ws.addEventListener('close', event => {
             IU(KI[KK]);
             delete KI[KK];
             delete Ic[KK];
+            Ib.dirtyKeys.delete(KK);
             Ky = Object.keys(KI);
         }
     }
@@ -4203,8 +4274,42 @@ this.ws.addEventListener('close', event => {
         if (IF(Kx))
             IU(KI[Kx]);
         KI[Kx] = Ky;
+        Ib.dirtyKeys.delete(Kx);
         Iz(Kx);
         If();
+    }
+    function markTileChunksDirty(Kx) {
+        if (Nq.mapwidth <= 0)
+            return;
+        const Ky = Math.ceil(Nq.mapwidth / 7);
+        const KK = Math.ceil(Nq.mapheight / 6);
+        for (const KO of Kx) {
+            const Ku = Number(KO.i);
+            if (!Number.isInteger(Ku) || Ku < 0 || Ku >= Nq.map.length)
+                continue;
+            const KW = Ku % Nq.mapwidth;
+            const KB = Math.floor(Ku / Nq.mapwidth);
+            const Kl = [Math.floor(KW / 7)];
+            const Ks = [Math.floor(KB / 6)];
+            // Border and shadow rendering also depends on neighboring edge tiles.
+            if (KW % 7 === 0)
+                Kl.push(Kl[0] - 1);
+            if (KW % 7 === 6)
+                Kl.push(Math.floor(KW / 7) + 1);
+            if (KB % 6 === 0)
+                Ks.push(Ks[0] - 1);
+            if (KB % 6 === 5)
+                Ks.push(Math.floor(KB / 6) + 1);
+            for (const KZ of Kl) {
+                for (const Kp of Ks) {
+                    if (KZ < 0 || Kp < 0 || KZ >= Ky || Kp >= KK)
+                        continue;
+                    const Kh = a9(KZ * 700, Kp * 540);
+                    if (IF(Kh))
+                        Ib.dirtyKeys.add(Kh);
+                }
+            }
+        }
     }
     function Im(Kx) {
         if (Kx instanceof IO)
@@ -4314,7 +4419,8 @@ this.ws.addEventListener('close', event => {
         }
         if (KK.type !== 'chunk' && KK.type !== 'skipped')
             return;
-        if (Ib.inFlight?.key === KK.key) {
+        const job = Ib.inFlight?.key === KK.key ? Ib.inFlight : null;
+        if (job) {
             Ib.inFlight = null;
         }
         if (KK.type === 'chunk') {
@@ -4327,6 +4433,8 @@ this.ws.addEventListener('close', event => {
                 KK.back?.close?.();
                 KK.front?.close?.();
             }
+        } else if (KK.type === 'skipped' && KK.revision === Ib.revision && Ib.dirtyKeys.has(KK.key) && job) {
+            IR(KK.key, Id(job.x, job.y));
         }
         a7();
     }
@@ -4398,7 +4506,7 @@ this.ws.addEventListener('close', event => {
         }
     }
     function a8(Kx, Ky, KK, KO, Ku) {
-        if (IF(Kx) || Ib.inFlight?.key === Kx)
+        if ((IF(Kx) && !Ib.dirtyKeys.has(Kx)) || Ib.inFlight?.key === Kx)
             return;
         const KW = (Ky + 350 - Ku.x) ** 2 + (KK + 270 - Ku.y) ** 2;
         const KB = Ib.queue.get(Kx);
@@ -4459,7 +4567,7 @@ this.ws.addEventListener('close', event => {
         Ib.visibleKeys = Ku;
         const KW = new Set(Ku);
         for (const KB of Ku) {
-            if (IF(KB)) {
+            if (IF(KB) && !Ib.dirtyKeys.has(KB)) {
                 Iz(KB);
             } else {
                 const Kl = Kx[KB];
@@ -4481,8 +4589,10 @@ this.ws.addEventListener('close', event => {
         return !![];
     }
     function aG(Kx) {
+        markTileChunksDirty(Kx);
         Ib.revision++;
         Ib.queue.clear();
+        Ib.lastScheduleSignature = null;
         if (Ib.status === 'initializing') {
             Ib.worker?.terminate();
             Ib.worker = null;
@@ -11549,7 +11659,7 @@ this.ws.addEventListener('close', event => {
             const KC = aa(Kp, KW);
             if (!KC) {
                 for (let Kz in Kp) {
-                    if (!IF(Kz)) {
+                    if (!IF(Kz) || Ib.dirtyKeys.has(Kz)) {
                         IR(Kz, Id(Kp[Kz].x, Kp[Kz].y));
                         break;
                     }
@@ -13304,7 +13414,6 @@ this.ws.addEventListener('close', event => {
     }
     );
     Ng.on('tile', Ky => {
-        console.log(Ky);
         for (let KK = 0; KK < Ky.length; KK++) {
             let KO = Ky[KK];
             let Ku = KO.i;
@@ -13312,7 +13421,6 @@ this.ws.addEventListener('close', event => {
             let KB = ay(Ku, null, null, KW, Nq.mapwidth);
             Nq.map[Ku] = KB;
         }
-        IC();
         aG(Ky);
     }
     );
@@ -13353,6 +13461,7 @@ this.ws.addEventListener('close', event => {
             }
             aK(Nq, Ku, Ky, KK);
             Nq.ready.map = !![];
+            realmzColyseus.transport?.mapReady();
             if (Nq.ready.files)
                 x9();
             for (let Ks in Nq.flowerQueue) {
@@ -13645,6 +13754,7 @@ this.ws.addEventListener('close', event => {
         if (Nq.mobile) {}
     }
     const x8 = 2;
+    const SNAPSHOT_VISIBILITY_GRACE_MS = 200;
     function x9() {
         let Ky = x8;
         const KK = 7 + x8 * 2;
@@ -13738,8 +13848,13 @@ this.ws.addEventListener('close', event => {
             }
             Ks.player.id = KZ;
             for (let Kw in Nq.players) {
-                if (!Nq.players[Kw].persistent)
-                    Nq.players[Kw].hide = !![];
+                const player = Nq.players[Kw];
+                if (!player.persistent && !Object.prototype.hasOwnProperty.call(Ks.ply, Kw)) {
+                    if (player.missingSince == null)
+                        player.missingSince = KB;
+                    if (KB - player.missingSince > SNAPSHOT_VISIBILITY_GRACE_MS)
+                        player.hide = !![];
+                }
             }
             for (let KP in Ks.ply) {
                 let KH = Nq.players[KP];
@@ -13761,6 +13876,7 @@ this.ws.addEventListener('close', event => {
                 Nq.players[KP].weapon.lastServerX = Nq.players[KP].weapon.x;
                 Nq.players[KP].weapon.lastServerY = Nq.players[KP].weapon.y;
                 Nq.players[KP].hide = ![];
+                Nq.players[KP].missingSince = null;
                 for (let Kt in Ks.ply[KP]) {
                     if (Kt == 'weapon') {
                         for (let KV in Ks.ply[KP].weapon)
@@ -13770,13 +13886,21 @@ this.ws.addEventListener('close', event => {
                     Nq.players[KP][Kt] = Ks.ply[KP][Kt];
                 }
             }
-            for (let Kj in Nq.mobs)
-                Nq.mobs[Kj].hide = !![];
+            for (let Kj in Nq.mobs) {
+                const mob = Nq.mobs[Kj];
+                if (!Object.prototype.hasOwnProperty.call(Ks.mobs, Kj)) {
+                    if (mob.missingSince == null)
+                        mob.missingSince = KB;
+                    if (KB - mob.missingSince > SNAPSHOT_VISIBILITY_GRACE_MS)
+                        mob.hide = !![];
+                }
+            }
             for (let Kc in Ks.mobs) {
                 let Kq = Nq.mobs[Kc];
                 if (Kq == null)
                     continue;
                 Kq.hide = ![];
+                Kq.missingSince = null;
                 Kq.lastX = xI(Kq);
                 Kq.lastY = xa(Kq);
                 Kq.lastServerX = Kq.x;
@@ -14188,13 +14312,7 @@ this.ws.addEventListener('close', event => {
     }
     Ng.on('ping', xg);
     function xr(Ky) {
-        let KK = Ng._callbacks;
-        Ng.close();
-        Ng = io({
-            'transports': ['websocket'],
-            'protocols': Ky
-        });
-        Ng._callbacks = KK;
+        Ng['switch'](Ky[0], Ky);
         Nq.connectedserver = Ky[0];
         document.getElementById('serverSelect').name = Ky[0];
     }
@@ -14490,17 +14608,29 @@ this.ws.addEventListener('close', event => {
         let KO = Ky[1];
         if (KK == 0) {
             xo([KO, Ky[2]]);
+            Nq.mobs[KO].hide = ![];
         }
         if (KK == 1) {
             delete Nq.mobs[KO];
         }
         if (KK == 2) {
-            if (Ky[2] == 'type') {
+            const key = Ky[2];
+            if (key == 'type') {
                 Nq.mobs[KO].type = Nq.mobData[Ky[3]].renderId;
                 Nq.mobs[KO].id = Ky[3];
                 return;
             }
-            Nq.mobs[KO][Ky[2]] = Ky[3];
+            const mob = Nq.mobs[KO];
+            mob[key] = Ky[3];
+            if (key == 'x') {
+                mob.lastX = Ky[3];
+                mob.lastServerX = Ky[3];
+                mob.interpolatedX = Ky[3];
+            } else if (key == 'y') {
+                mob.lastY = Ky[3];
+                mob.lastServerY = Ky[3];
+                mob.interpolatedY = Ky[3];
+            }
         }
     }
     );
@@ -15553,6 +15683,7 @@ this.ws.addEventListener('close', event => {
     function ya() {
         if (!y6 || !Nq.ready.map || !Nq.ready.files)
             return;
+        realmzColyseus.transport?.mapReady();
         yI();
         window.join();
     }
@@ -15978,6 +16109,18 @@ this.ws.addEventListener('close', event => {
             return;
         var KK = document.getElementById('inner');
         Nq.weapon = Ky;
+        const player = Nq.players[Nq.you];
+        if (player) {
+            player.weapon = {
+                ...player.weapon,
+                type: Ky,
+                x: 0,
+                y: 0,
+                angle: 0,
+                facing: player.facing,
+                e: 0
+            };
+        }
         U.weaponSelected(Ky);
         Ng.emit('upgradeWeapon', Ky);
         document.getElementById('weaponSelector').classList.remove('weapon-selector-visible');
